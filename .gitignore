@@ -1,0 +1,11 @@
+node_modules/
+dist/
+qa/
+tests/
+design-concept.png
+launcher.log
+server.out.log
+server.err.log
+start-preview.bat
+start-preview.ps1
+*.local
