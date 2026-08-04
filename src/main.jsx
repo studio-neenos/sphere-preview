@@ -19,6 +19,7 @@ import './styles.css';
 
 const GUIDE_DEFAULTS = {
   seam: false,
+  seamBlend: true,
   grid: false,
   directions: false,
   poles: false,
@@ -27,21 +28,87 @@ const GUIDE_DEFAULTS = {
   shadow: true,
 };
 
+const CONTENT_WIDTH = 1536;
+const CONTENT_HEIGHT = 751;
+const FHD_WIDTH = 1920;
+const FHD_HEIGHT = 1080;
+const COMPARE_WIDTH = 768;
+const COMPARE_HEIGHT = 376;
+
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
-function drawSourceToPanorama(context, source, rotation) {
+function healPanoramaEdges(context, contentX, contentWidth, repairWidth = 24, unsafeEdge = 3) {
+  const { height } = context.canvas;
+  const width = Math.min(repairWidth, Math.floor(contentWidth / 4));
+  const leftSafeX = contentX + unsafeEdge;
+  const rightSafeX = contentX + contentWidth - unsafeEdge - width;
+  const leftSafe = context.getImageData(leftSafeX, 0, width, height);
+  const rightSafe = context.getImageData(rightSafeX, 0, width, height);
+  const leftOutput = context.getImageData(contentX, 0, width, height);
+  const rightOutput = context.getImageData(contentX + contentWidth - width, 0, width, height);
+  const stride = width * 4;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * stride;
+    for (let x = 0; x < width; x += 1) {
+      const leftIndex = row + x * 4;
+      const rightIndex = row + (width - 1 - x) * 4;
+      const distance = x / (width - 1);
+      const seamStrength = 1 - distance * distance * (3 - 2 * distance);
+      for (let channel = 0; channel < 4; channel += 1) {
+        const safeLeft = leftSafe.data[leftIndex + channel];
+        const safeRight = rightSafe.data[rightIndex + channel];
+        const seamValue = (safeLeft + safeRight) * 0.5;
+        const currentLeft = leftOutput.data[leftIndex + channel];
+        const currentRight = rightOutput.data[rightIndex + channel];
+        leftOutput.data[leftIndex + channel] = currentLeft + (seamValue - currentLeft) * seamStrength;
+        rightOutput.data[rightIndex + channel] = currentRight + (seamValue - currentRight) * seamStrength;
+      }
+    }
+  }
+  context.putImageData(leftOutput, contentX, 0);
+  context.putImageData(rightOutput, contentX + contentWidth - width, 0);
+}
+
+function addPanoramaGutter(context, gutterWidth) {
+  const { width, height } = context.canvas;
+  const contentWidth = width - gutterWidth * 2;
+  context.drawImage(
+    context.canvas,
+    gutterWidth + contentWidth - gutterWidth, 0, gutterWidth, height,
+    0, 0, gutterWidth, height,
+  );
+  context.drawImage(
+    context.canvas,
+    gutterWidth, 0, gutterWidth, height,
+    gutterWidth + contentWidth, 0, gutterWidth, height,
+  );
+}
+
+function drawSourceToPanorama(context, source, rotation, gutterWidth = 0) {
   const width = source.videoWidth || source.naturalWidth;
   const height = source.videoHeight || source.naturalHeight;
   if (!width || !height) return false;
+  const isFhdContainer = width === FHD_WIDTH && height === FHD_HEIGHT;
+  const sourceWidth = isFhdContainer ? CONTENT_WIDTH : width;
+  const sourceHeight = isFhdContainer ? CONTENT_HEIGHT : height;
   const canvas = context.canvas;
+  const contentWidth = canvas.width - gutterWidth * 2;
   const quarterTurn = rotation % 2 !== 0;
-  const drawWidth = quarterTurn ? canvas.height : canvas.width;
-  const drawHeight = quarterTurn ? canvas.width : canvas.height;
+  const drawWidth = quarterTurn ? canvas.height : contentWidth;
+  const drawHeight = quarterTurn ? contentWidth : canvas.height;
+  context.clearRect(0, 0, canvas.width, canvas.height);
   context.save();
-  context.translate(canvas.width / 2, canvas.height / 2);
+  context.translate(gutterWidth + contentWidth / 2, canvas.height / 2);
   context.rotate(rotation * Math.PI / 2);
-  context.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+  context.drawImage(
+    source, 0, 0, sourceWidth, sourceHeight,
+    -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight,
+  );
   context.restore();
+  if (gutterWidth > 0) {
+    healPanoramaEdges(context, gutterWidth, contentWidth);
+    addPanoramaGutter(context, gutterWidth);
+  }
   return true;
 }
 
@@ -93,7 +160,7 @@ function SourcePreview({ media, sourceRotation }) {
       if (image) image.onload = null;
     };
   }, [media, sourceRotation]);
-  return <canvas ref={canvasRef} width="512" height="256" aria-label={'\u56DE\u8EE2\u5F8C\u306E2:1\u539F\u753B'} />;
+  return <canvas ref={canvasRef} width={COMPARE_WIDTH} height={COMPARE_HEIGHT} aria-label="回転後の1536×751有効映像" />;
 }
 
 function formatTime(seconds) {
@@ -105,8 +172,8 @@ function formatTime(seconds) {
 
 function createPlaceholderTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 2048;
-  canvas.height = 1024;
+  canvas.width = CONTENT_WIDTH;
+  canvas.height = CONTENT_HEIGHT;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#d7dadd';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -121,7 +188,7 @@ function createPlaceholderTexture() {
   ctx.fillStyle = '#293038';
   ctx.textAlign = 'center';
   ctx.font = '600 76px system-ui, sans-serif';
-  ctx.fillText('2:1 EQUIRECTANGULAR', canvas.width / 2, canvas.height / 2 - 10);
+  ctx.fillText('1536 × 751 ACTIVE AREA', canvas.width / 2, canvas.height / 2 - 10);
   ctx.font = '400 34px system-ui, sans-serif';
   ctx.fillStyle = '#5f6871';
   ctx.fillText('メディアを開いてプレビュー', canvas.width / 2, canvas.height / 2 + 62);
@@ -166,7 +233,7 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
     camera.lookAt(target);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -404,14 +471,18 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
     const state = stateRef.current;
     if (!state || !media) return undefined;
     const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 512;
+    const seamGutter = guides.seamBlend ? 8 : 0;
+    canvas.width = CONTENT_WIDTH + seamGutter * 2;
+    canvas.height = CONTENT_HEIGHT;
     const context = canvas.getContext('2d');
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
     texture.magFilter = THREE.LinearFilter;
-    texture.wrapS = THREE.RepeatWrapping;
+    texture.anisotropy = Math.min(8, state.renderer.capabilities.getMaxAnisotropy());
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.repeat.x = CONTENT_WIDTH / canvas.width;
+    texture.offset.x = seamGutter / canvas.width;
     texture.flipY = true;
     state.material.map = texture;
     state.material.needsUpdate = true;
@@ -419,7 +490,7 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
     let image;
     const draw = () => {
       const source = media.kind === 'video' ? media.element : image;
-      if (source && drawSourceToPanorama(context, source, sourceRotation)) texture.needsUpdate = true;
+      if (source && drawSourceToPanorama(context, source, sourceRotation, seamGutter)) texture.needsUpdate = true;
     };
     if (media.kind === 'video') stopVideoFrames = subscribeToVideoFrames(media.element, draw);
     else {
@@ -432,7 +503,7 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
       if (image) image.onload = null;
       texture.dispose();
     };
-  }, [media, sourceRotation]);
+  }, [media, sourceRotation, guides.seamBlend]);
 
   return <div ref={hostRef} className="stage" aria-label="球体プレビュー" />;
 }
@@ -453,7 +524,7 @@ function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [loop, setLoop] = useState(true);
   const [autoRotate, setAutoRotate] = useState(false);
   const [guides, setGuides] = useState(GUIDE_DEFAULTS);
@@ -534,7 +605,7 @@ function App() {
     >
       <header className="topbar">
         <div className="brand"><span className="brand-orbit" aria-hidden="true" /><strong>Sphere Preview</strong></div>
-        <div className="file-meta" title={media?.name}>{media?.name || '2:1パノラマを読み込んでください'}</div>
+        <div className="file-meta" title={media?.name}>{media?.name || '1536×751映像、またはFHD納品ファイルを読み込んでください'}</div>
         <button className="primary-button" onClick={() => inputRef.current?.click()}>
           <FolderOpen size={18} />メディアを開く
         </button>
@@ -547,13 +618,13 @@ function App() {
 
           {!media && (
             <button className="empty-action" onClick={() => inputRef.current?.click()}>
-              <FileVideo2 size={26} /><span>2:1パノラマをドロップ</span><small>MP4・PNG・JPEG</small>
+              <FileVideo2 size={26} /><span>映像をドロップ</span><small>1536×751 / FHD左上配置・MP4・PNG・JPEG</small>
             </button>
           )}
 
           {guides.compare && media && (
             <div className="compare-panel">
-              <div className="compare-title">2:1原画</div>
+              <div className="compare-title">1536×751 有効映像</div>
               <SourcePreview media={media} sourceRotation={sourceRotation} />
             </div>
           )}
@@ -568,12 +639,13 @@ function App() {
             <span>表示ガイド</span>{guideOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
           </button>
           {guideOpen && <div className="guide-list">
-            <Toggle label="シーム" checked={guides.seam} onChange={(value) => updateGuide('seam', value)} />
+            <Toggle label="シーム補正" checked={guides.seamBlend} onChange={(value) => updateGuide('seamBlend', value)} />
+            <Toggle label="シーム表示" checked={guides.seam} onChange={(value) => updateGuide('seam', value)} />
             <Toggle label="緯度経度グリッド" checked={guides.grid} onChange={(value) => updateGuide('grid', value)} />
             <Toggle label="方位ラベル" checked={guides.directions} onChange={(value) => updateGuide('directions', value)} />
             <Toggle label="極点" checked={guides.poles} onChange={(value) => updateGuide('poles', value)} />
             <Toggle label="下部注意領域" checked={guides.lowerZone} onChange={(value) => updateGuide('lowerZone', value)} />
-            <Toggle label="2:1原画比較" checked={guides.compare} onChange={(value) => updateGuide('compare', value)} />
+            <Toggle label="有効映像比較" checked={guides.compare} onChange={(value) => updateGuide('compare', value)} />
             <Toggle label={'\u63A5\u5730\u5F71'} checked={guides.shadow} onChange={(value) => updateGuide('shadow', value)} />
             <div className="guide-divider" />
             <Toggle label="自動回転" checked={autoRotate} onChange={setAutoRotate} />
