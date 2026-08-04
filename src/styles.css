@@ -92,7 +92,7 @@ button { color: inherit; }
 .interaction-hint { position: absolute; left: 18px; bottom: 16px; display: flex; gap: 14px; color: rgba(37,43,48,.62); font-size: 10px; pointer-events: none; }
 
 .compare-panel { position: absolute; left: 18px; top: 18px; width: min(340px, 38vw); padding: 8px; background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(28,34,39,.14); z-index: 3; }
-.compare-panel canvas { display: block; width: 100%; aspect-ratio: 2/1; background: #15191d; border-radius: 5px; }
+.compare-panel canvas { display: block; width: 100%; aspect-ratio: 1536/751; background: #15191d; border-radius: 5px; }
 .compare-title { padding: 2px 3px 8px; font-size: 11px; font-weight: 700; }
 
 .drop-overlay { position: fixed; inset: 12px; z-index: 30; border: 2px dashed #263746; border-radius: 14px; background: rgba(245,247,248,.9); backdrop-filter: blur(7px); display: grid; place-content: center; justify-items: center; gap: 12px; font-size: 16px; }
