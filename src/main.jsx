@@ -20,6 +20,7 @@ import './styles.css';
 const GUIDE_DEFAULTS = {
   seam: false,
   seamBlend: true,
+  sharpen: true,
   grid: false,
   directions: false,
   poles: false,
@@ -270,6 +271,41 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
 
     const placeholder = createPlaceholderTexture();
     const material = new THREE.MeshBasicMaterial({ map: placeholder, toneMapped: false });
+    const sharpenStrength = { value: 0.24 };
+    const sharpenTexel = { value: new THREE.Vector2(1 / CONTENT_WIDTH, 1 / CONTENT_HEIGHT) };
+    material.userData.sharpenStrength = sharpenStrength;
+    material.userData.sharpenTexel = sharpenTexel;
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uSharpenStrength = sharpenStrength;
+      shader.uniforms.uSharpenTexel = sharpenTexel;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_pars_fragment>',
+        '#include <map_pars_fragment>\nuniform float uSharpenStrength;\nuniform vec2 uSharpenTexel;',
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+          if ( uSharpenStrength > 0.0 ) {
+            vec3 neighbors =
+              texture2D( map, vMapUv + vec2( uSharpenTexel.x, 0.0 ) ).rgb +
+              texture2D( map, vMapUv - vec2( uSharpenTexel.x, 0.0 ) ).rgb +
+              texture2D( map, vMapUv + vec2( 0.0, uSharpenTexel.y ) ).rgb +
+              texture2D( map, vMapUv - vec2( 0.0, uSharpenTexel.y ) ).rgb;
+            sampledDiffuseColor.rgb = clamp(
+              sampledDiffuseColor.rgb * ( 1.0 + 4.0 * uSharpenStrength ) - neighbors * uSharpenStrength,
+              0.0,
+              1.0
+            );
+          }
+          #ifdef DECODE_VIDEO_TEXTURE
+            sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+          #endif
+          diffuseColor *= sampledDiffuseColor;
+        #endif`,
+      );
+    };
+    material.customProgramCacheKey = () => 'sphere-sharpen-v1';
     const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.75, 128, 80), material);
     sphere.rotation.y = -Math.PI / 2;
     sphere.castShadow = true;
@@ -460,6 +496,7 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
     stateRef.current.poleGroup.visible = guides.poles;
     stateRef.current.lowerZone.visible = guides.lowerZone;
     stateRef.current.sphere.castShadow = guides.shadow;
+    stateRef.current.material.userData.sharpenStrength.value = guides.sharpen ? 0.24 : 0;
     stateRef.current.renderer.shadowMap.needsUpdate = true;
   }, [guides]);
 
@@ -484,6 +521,7 @@ function SphereStage({ media, guides, autoRotate, resetToken, sourceRotation, on
     texture.repeat.x = CONTENT_WIDTH / canvas.width;
     texture.offset.x = seamGutter / canvas.width;
     texture.flipY = true;
+    state.material.userData.sharpenTexel.value.set(1 / canvas.width, 1 / canvas.height);
     state.material.map = texture;
     state.material.needsUpdate = true;
     let stopVideoFrames = () => {};
@@ -639,6 +677,7 @@ function App() {
             <span>表示ガイド</span>{guideOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
           </button>
           {guideOpen && <div className="guide-list">
+            <Toggle label="シャープ表示" checked={guides.sharpen} onChange={(value) => updateGuide('sharpen', value)} />
             <Toggle label="シーム補正" checked={guides.seamBlend} onChange={(value) => updateGuide('seamBlend', value)} />
             <Toggle label="シーム表示" checked={guides.seam} onChange={(value) => updateGuide('seam', value)} />
             <Toggle label="緯度経度グリッド" checked={guides.grid} onChange={(value) => updateGuide('grid', value)} />
